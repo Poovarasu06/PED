@@ -240,3 +240,6 @@ exports/
 *.log
 *.exe
 *.whl
+
+# Keep the reviewed Windows build specification.
+!/PEDBillCycle.spec
