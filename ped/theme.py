@@ -57,6 +57,12 @@ def stylesheet(dark):
     QHeaderView::section {{ background: {pale}; color: {text}; padding: 8px; border: 0; }}
     QTableCornerButton::section {{ background: {pale}; border: 0; }}
     QScrollArea {{ border: none; }}
+    QScrollBar:vertical {{ width: 12px; background: {screen}; margin: 0; }}
+    QScrollBar:horizontal {{ height: 12px; background: {screen}; margin: 0; }}
+    QScrollBar::handle {{ background: {border}; border: 2px solid {screen}; border-radius: 6px; min-height: 24px; min-width: 24px; }}
+    QScrollBar::handle:hover {{ background: {muted}; }}
+    QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
+    QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
     QProgressBar {{ border: 0; background: {pale}; min-height: 6px; max-height: 6px; }}
     QProgressBar::chunk {{ background: {accent}; }}
     QMessageBox, QDialog {{ background: {surface}; }}
