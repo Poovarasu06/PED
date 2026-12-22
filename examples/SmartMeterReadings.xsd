@@ -1,0 +1,25 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="qualified" attributeFormDefault="unqualified">
+  <xs:element name="SMART_METER_READINGS">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="SMART_METER_READING" maxOccurs="unbounded">
+          <xs:complexType>
+            <xs:sequence>
+              <xs:element name="ConsumerNo" type="xs:string"/>
+              <xs:element name="MeterReadingMonth" type="xs:int"/>
+              <xs:element name="MeterReadingYear" type="xs:int"/>
+              <xs:element name="ActiveImport" type="xs:long"/>
+              <xs:element name="ActiveExport" type="xs:long"/>
+            </xs:sequence>
+          </xs:complexType>
+        </xs:element>
+      </xs:sequence>
+      <xs:attribute name="REFERENCE" type="xs:string"/>
+      <xs:attribute name="UPLOAD_DATE" type="xs:string"/>
+      <xs:attribute name="COUNT" type="xs:long"/>
+      <xs:attribute name="BILL_MONTH" type="xs:int"/>
+      <xs:attribute name="BILL_YEAR" type="xs:int"/>
+    </xs:complexType>
+  </xs:element>
+</xs:schema>

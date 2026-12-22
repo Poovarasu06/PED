@@ -221,3 +221,22 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Billing data, local databases and application outputs
+*.xls
+*.xlsx
+*.xlsm
+*.xlsb
+*.xml
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+attachments/
+local-data/
+exports/
+*.log
+*.exe
+*.whl
