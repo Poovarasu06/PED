@@ -1,6 +1,5 @@
 """PySide6 interface for staff processing and reviewing batches."""
 from datetime import date
-import json
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QSettings, QRunnable, Qt, QThreadPool, Signal, Slot
@@ -262,9 +261,11 @@ class BillingWindow(QMainWindow):
         panel = section(page, "Source files")
         self.excel = FileChoice("Original Excel workbook", EXCEL_FILTER)
         self.macro = FileChoice("Optional macro reference", "Macro-enabled workbooks (*.xlsm)")
+        self.quick_schema = FileChoice("Optional XSD for direct conversion", SCHEMA_FILTER)
         form = QFormLayout()
         form.addRow("Billing workbook", self.excel)
         form.addRow("Macro reference", self.macro)
+        form.addRow("XSD for Excel to XML", self.quick_schema)
         panel.addLayout(form)
         panel.addWidget(label("Macro references are archived. The app reads worksheets as data.", "muted", True))
         options = section(page, "Billing period")
@@ -280,7 +281,8 @@ class BillingWindow(QMainWindow):
         options.addLayout(form)
         self.zero_export = QCheckBox("I confirm zero Active Export for sheets without an export column.")
         options.addWidget(self.zero_export)
-        actions(options, button("Process workbook", self.process_workbook, primary=True))
+        actions(options, button("Convert Excel to XML", lambda: self.process_workbook(direct=True), primary=True),
+                button("Process workbook", self.process_workbook))
         page.addStretch()
 
     def build_xml(self):
@@ -321,6 +323,9 @@ class BillingWindow(QMainWindow):
         self.paste.setFixedHeight(112)
         self.paste.textChanged.connect(self.invalidate_review)
         form.addWidget(self.paste)
+        self.include_multiple = QCheckBox("Include every XML reading for IDs that match more than one record.")
+        self.include_multiple.toggled.connect(self.invalidate_review)
+        form.addWidget(self.include_multiple)
         actions(form, button("Review matches", self.preview, primary=True))
         approval = section(page, "Review and confirm")
         self.review_stats = label("Review matches to see which records can be removed.", "muted", True)
@@ -347,7 +352,8 @@ class BillingWindow(QMainWindow):
     def build_removed(self):
         page = self.page("Removed Customer Report", "Review all removals for the active batch and add reasons supplied by staff.")
         panel = section(page, "Removed records")
-        self.removed_table = make_table(["ConsumerNo", "Removed at (UTC)", "Version", "Source rows", "Manual reason"])
+        self.removed_table = make_table(["ConsumerNo", "Removed at (UTC)", "Version",
+                                         "XML position", "Source rows", "Manual reason"])
         panel.addWidget(self.removed_table)
         actions(panel, button("Edit selected reason", self.edit_reason),
                 button("Save Excel report…", lambda: self.report("Removed customer report"), primary=True))
@@ -407,6 +413,7 @@ class BillingWindow(QMainWindow):
 
     def batch_changed(self):
         self.batch = self.batches.currentData()
+        self.include_multiple.setChecked(False)
         self.invalidate_review()
         self.refresh_details()
 
@@ -425,7 +432,7 @@ class BillingWindow(QMainWindow):
         fill(self.artifact_table, [(row["kind"], row["version"], row["label"]) for row in self.artifacts])
         self.removed = self.workspace.removals(self.batch) if self.batch else []
         fill(self.removed_table, [(row["consumer"], row["removed_at"], row["version"],
-                                   len(json.loads(row["original_fields"])), row["reason"])
+                                   row["xml_position"] or "—", row["source_count"], row["reason"])
                                   for row in self.removed])
 
     def fail(self, message):
@@ -458,16 +465,25 @@ class BillingWindow(QMainWindow):
             self.refresh_details()
             self.statusBar().showMessage("Completed", 8000)
 
-    def process_workbook(self):
+    def process_workbook(self, *, direct=False):
         source, macro = self.excel.path, self.macro.path
         month, year = self.month.value(), self.year.value()
         allow_zero = self.zero_export.isChecked()
         if source is None:
             return self.fail("Choose the original billing workbook.")
-        self.run_job("Processing workbook…",
+        schema = self.quick_schema.path if direct else None
+        if direct and schema is None:
+            return self.fail("Choose the XSD for direct conversion.")
+        self.run_job("Converting Excel to XML…" if direct else "Processing workbook…",
                      lambda: self.workspace.import_excel(source, month, year, template=macro,
-                                                         allow_zero_export=allow_zero),
-                     self.processed)
+                                                         allow_zero_export=allow_zero, schema=schema),
+                     self.converted if direct else self.processed)
+
+    def converted(self, batch):
+        self.zero_export.setChecked(False)
+        self.refresh_batches(batch)
+        self.nav.setCurrentRow(5)
+        self.statusBar().showMessage("Excel converted to validated XML and ready to save.", 8000)
 
     def processed(self, batch):
         self.zero_export.setChecked(False)
@@ -515,10 +531,12 @@ class BillingWindow(QMainWindow):
 
     def preview(self):
         batch, pasted = self.batch, self.paste.toPlainText()
+        include_multiple = self.include_multiple.isChecked()
         self.invalidate_review()
         if not batch:
             return self.fail("Choose a batch that contains XML.")
-        self.run_job("Checking for matching ConsumerNo values…", lambda: self.workspace.preview(batch, pasted),
+        self.run_job("Checking for matching ConsumerNo values…",
+                     lambda: self.workspace.preview(batch, pasted, include_multiple=include_multiple),
                      self.show_review)
 
     def show_review(self, result):
@@ -527,10 +545,12 @@ class BillingWindow(QMainWindow):
         self.review_stats.setText(
             f"{review.entered:,} entered · {len(review.matched):,} matched · "
             f"{len(review.unmatched):,} unmatched · {len(review.ambiguous):,} ambiguous · "
-            f"{review.remaining:,} would remain")
+            f"{review.removed_count:,} readings to remove · {review.remaining:,} would remain")
+        matched = tuple(f"{key} ({count:,} readings)" if count > 1 else key
+                        for key, count in review.match_counts)
         self.review_text.setPlainText("\n\n".join(
             f"{title}\n" + ("\n".join(ids) if ids else "None")
-            for title, ids in (("Will be removed", review.matched), ("Unmatched", review.unmatched),
+            for title, ids in (("Will be removed", matched), ("Unmatched", review.unmatched),
                                ("Ambiguous (multiple XML records)", review.ambiguous),
                                ("Duplicate pasted IDs", review.duplicates))
         ))
@@ -558,6 +578,7 @@ class BillingWindow(QMainWindow):
                      self.applied)
 
     def applied(self, version):
+        self.include_multiple.setChecked(False)
         self.invalidate_review()
         self.refresh_details()
         self.nav.setCurrentRow(5)

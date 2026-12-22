@@ -66,8 +66,10 @@ def test_full_batch_workflow(demo, tmp_path):
         assert [row["Customer ID"] for row in details] == ["00001", "00002", "00003"]
         assert details[0]["Manual error reason"] == "Staff-entered reason"
         assert details[1]["Manual error reason"] is None
-        assert details[0]["Source · Reference Code"] == "00-001"
-        assert details[0]["Source · Demo note"] == "Synthetic information"
+        source_headings, *source_rows = book["Original billing rows"].values
+        first_source = dict(zip(source_headings, source_rows[0]))
+        assert first_source["Source · Reference Code"] == "00-001"
+        assert first_source["Source · Demo note"] == "Synthetic information"
     finally:
         book.close()
     summary = tmp_path / "history.xlsx"
@@ -179,7 +181,8 @@ def test_direct_xml_with_optional_source_and_safe_report(demo, tmp_path):
     store.report(batch, "Removed customer report", report)
     book = load_workbook(report, read_only=True)
     try:
-        headers, *records = book.active.iter_rows()
+        assert len(list(book["Removed XML records"].values)) == 2
+        headers, *records = book["Original billing rows"].iter_rows()
         col = [x.value for x in headers].index("Source · Demo note")
         assert len(records) == 2
         assert records[0][col].value == "=1+1"
@@ -221,5 +224,41 @@ def test_direct_xml_report_without_original_does_not_invent_fields(demo, tmp_pat
         assert detail["Source match"] == "Source details unavailable"
         assert detail["Manual error reason"] is None
         assert detail["XML · ActiveImport"] == "10"
+    finally:
+        book.close()
+
+
+def test_approved_repeated_consumer_removes_all_matches_and_exports_each_reading(tmp_path):
+    xml = tmp_path / "import.xml"
+    fmt = Format(SCHEMA)
+    xml.write_bytes(fmt.generate([Reading(key, 11, 2030, n, 0)
+                                  for n, key in enumerate(("0001", "0002", "0001", "0003"), 1)],
+                                 include_count=True))
+    store = Workspace(tmp_path / "state")
+    batch = store.import_xml(xml, SCHEMA)
+    version, default = store.preview(batch, "0001,0001")
+    assert default.ambiguous == ("0001",)
+    assert not default.matched
+    _, confirmed = store.preview(batch, "0001,0001 0009", include_multiple=True)
+    assert confirmed.match_counts == (("0001", 2),)
+    assert confirmed.unmatched == ("0009",)
+    assert confirmed.remaining == 2
+    with pytest.raises(BillingError, match="confirm"):
+        store.apply(batch, version, confirmed, recount=True)
+    store.apply(batch, version, confirmed, recount=True, approved=True)
+    result = tmp_path / "remaining.xml"
+    store.download(batch, "Regenerated XML", 1, result)
+    _, tree = fmt.load(result)
+    assert [key for key, _ in fmt.records(tree)] == ["0002", "0003"]
+    assert tree.getroot().get("COUNT") == "2"
+    report = tmp_path / "separate-removed.xlsx"
+    store.report(batch, "Removed customer report", report)
+    book = load_workbook(report, read_only=True)
+    try:
+        headers, *records = book["Removed XML records"].values
+        details = [dict(zip(headers, row)) for row in records]
+        assert [row["Customer ID"] for row in details] == ["0001", "0001"]
+        assert [row["Position in prior XML"] for row in details] == [1, 3]
+        assert [row["XML · ActiveImport"] for row in details] == ["1", "3"]
     finally:
         book.close()

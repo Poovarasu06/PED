@@ -7,9 +7,13 @@ import shutil
 import sqlite3
 from uuid import uuid4
 
-from .excel import PROCESSED_FIELDS, Reading, original_index, process, workbook_rows, write_workbook
+from openpyxl import Workbook
+
+from .excel import (
+    PROCESSED_FIELDS, Reading, append_sheet, original_index, process, workbook_rows, write_workbook,
+)
 from .files import BillingError, MAX_SCHEMA, MAX_XML, check_size, save_as
-from .xmlio import Format, exclude, review
+from .xmlio import Format, reconcile, review
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS batch (
@@ -49,7 +53,8 @@ CREATE TABLE IF NOT EXISTS removal (
     removed_at TEXT NOT NULL,
     reason TEXT NOT NULL DEFAULT '',
     original_fields TEXT NOT NULL,
-    xml_fields TEXT NOT NULL
+    xml_fields TEXT NOT NULL,
+    xml_position INTEGER
 );
 CREATE TABLE IF NOT EXISTS event (
     id INTEGER PRIMARY KEY,
@@ -79,6 +84,10 @@ class Workspace:
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         with self.connect() as db:
             db.executescript(SCHEMA)
+        with self.connect(write=True) as db:
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(removal)")}
+            if "xml_position" not in columns:
+                db.execute("ALTER TABLE removal ADD COLUMN xml_position INTEGER")
 
     @contextmanager
     def connect(self, *, write=False):
@@ -136,7 +145,8 @@ class Workspace:
             for entries in index.values() for entry in entries
         ))
 
-    def import_excel(self, excel: Path, month, year, *, template: Path | None = None, allow_zero_export=False):
+    def import_excel(self, excel: Path, month, year, *, template: Path | None = None,
+                     allow_zero_export=False, schema: Path | None = None):
         with self.operation(kind="Excel") as (folder, db):
             batch = folder.name
             source = self.snapshot(folder, excel, "source")
@@ -166,6 +176,8 @@ class Workspace:
                 "filtered": data.filtered, "zero_export_confirmed": allow_zero_export,
                 "zero_export_rows": data.defaulted_export,
             })
+            if schema:
+                self.generate_original(folder, db, batch, schema, data.readings)
         return batch
 
     def import_xml(self, xml: Path, schema: Path, *, excel: Path | None = None):
@@ -176,8 +188,8 @@ class Workspace:
             original = self.snapshot(folder, xml, "original", limit=MAX_XML)
             xsd = self.snapshot(folder, schema, "schema", limit=MAX_SCHEMA)
             fmt = Format(xsd)
-            _, tree = fmt.load(original)
-            total = len(fmt.records(tree))
+            _, _, records = fmt.load_records(original)
+            total = len(records)
             if excel:
                 source = self.snapshot(folder, excel, "source")
                 self.add_source_rows(db, batch, original_index(source))
@@ -209,14 +221,19 @@ class Workspace:
                         db.execute("SELECT fields FROM reading WHERE batch=? ORDER BY rowid", (batch,))]
             if not readings:
                 raise BillingError("Process a source workbook first.")
-            xsd = self.snapshot(folder, schema, "schema", limit=MAX_SCHEMA)
-            xml = folder / "generated.xml"
-            xml.write_bytes(Format(xsd).generate(readings, reference=reference, upload_date=upload_date,
-                                                 include_count=include_count))
-            self.register(db, batch, "Original XML", 0, xml)
-            self.register(db, batch, "XSD", 0, xsd, schema.name)
-            db.execute("UPDATE batch SET validated=1 WHERE id=?", (batch,))
-            self.event(db, batch, "XML generated and validated", {"records": len(readings)})
+            self.generate_original(folder, db, batch, schema, readings, reference=reference,
+                                   upload_date=upload_date, include_count=include_count)
+
+    def generate_original(self, folder, db, batch, schema, readings, **metadata):
+        if schema.suffix.lower() != ".xsd":
+            raise BillingError("Choose an XSD schema file.")
+        xsd = self.snapshot(folder, schema, "schema", limit=MAX_SCHEMA)
+        xml = folder / "generated.xml"
+        xml.write_bytes(Format(xsd).generate(readings, **metadata))
+        self.register(db, batch, "Original XML", 0, xml)
+        self.register(db, batch, "XSD", 0, xsd, schema.name)
+        db.execute("UPDATE batch SET validated=1 WHERE id=?", (batch,))
+        self.event(db, batch, "XML generated and validated", {"records": len(readings)})
 
     def xml_state(self, db, batch):
         active = self.artifact(db, batch, "Regenerated XML") or self.artifact(db, batch, "Original XML")
@@ -225,10 +242,10 @@ class Workspace:
             raise BillingError("Import or generate XML before reviewing exclusions.")
         return Format(self.path(xsd)), self.path(active), active["version"]
 
-    def preview(self, batch, pasted):
+    def preview(self, batch, pasted, *, include_multiple=False):
         with self.connect() as db:
             fmt, source, version = self.xml_state(db, batch)
-            return version, review(fmt, source, pasted)
+            return version, review(fmt, source, pasted, include_multiple=include_multiple)
 
     def apply(self, batch, version, selection, *, approved=False, recount=False):
         if not approved:
@@ -238,27 +255,22 @@ class Workspace:
             if active_version != version:
                 raise BillingError("A newer XML version exists. Review the exclusions again.")
             xml = folder / f"regenerated-v{version + 1}.xml"
-            xml.write_bytes(exclude(fmt, source, selection, recount=recount))
+            payload, removed = reconcile(fmt, source, selection, recount=recount)
+            xml.write_bytes(payload)
             self.register(db, batch, "Regenerated XML", version + 1, xml)
-            _, original = fmt.load(source)
-            matches = set(selection.matched)
             removed_at = now()
-            for key, record in fmt.records(original):
-                if key not in matches:
-                    continue
-                entries = [
-                    {"sheet": entry["sheet"], "line": entry["line"], "fields": json.loads(entry["fields"])}
-                    for entry in db.execute("SELECT * FROM source_row WHERE batch=? AND consumer=?", (batch, key))
-                ]
-                db.execute("""INSERT INTO removal(batch, version, consumer, removed_at, original_fields, xml_fields)
-                              VALUES (?, ?, ?, ?, ?, ?)""",
-                           (batch, version + 1, key, removed_at, dump(entries),
-                            dump({child.tag: child.text for child in record if isinstance(child.tag, str)})))
+            db.executemany(
+                """INSERT INTO removal(batch, version, consumer, removed_at, original_fields, xml_fields, xml_position)
+                   VALUES (?, ?, ?, ?, '[]', ?, ?)""",
+                ((batch, version + 1, key, removed_at, dump(fields), position)
+                 for key, position, fields in removed),
+            )
             self.event(db, batch, "Exclusions confirmed and XML validated", {
                 "version": version + 1, "previous_records": selection.total, "entered": selection.entered,
                 "matched": len(selection.matched), "unmatched": len(selection.unmatched),
                 "ambiguous": len(selection.ambiguous), "duplicate_ids": len(selection.duplicates),
-                "removed": len(matches), "remaining": selection.remaining, "count_updated": selection.has_count,
+                "removed": len(removed), "remaining": selection.remaining, "count_updated": selection.has_count,
+                "ids_with_multiple_removals": sum(n > 1 for _, n in selection.match_counts),
             })
         return version + 1
 
@@ -287,7 +299,13 @@ class Workspace:
 
     def removals(self, batch):
         with self.connect() as db:
-            return db.execute("SELECT * FROM removal WHERE batch=? ORDER BY id", (batch,)).fetchall()
+            return db.execute(
+                """SELECT removal.*, COALESCE(tally.n, 0) AS source_count FROM removal
+                   LEFT JOIN (
+                       SELECT consumer, COUNT(*) AS n FROM source_row WHERE batch=? GROUP BY consumer
+                   ) AS tally USING (consumer)
+                   WHERE removal.batch=? ORDER BY removal.id""", (batch, batch)
+            ).fetchall()
 
     def reason(self, batch, removal_id, explanation):
         if len(explanation) > 4000:
@@ -316,7 +334,12 @@ class Workspace:
         with self.operation() as (folder, db):
             if kind == "Removed customer report":
                 rows = db.execute("SELECT * FROM removal WHERE batch=? ORDER BY id", (batch,)).fetchall()
-                write_removals(folder / "report.xlsx", rows)
+                source_rows = db.execute(
+                    """SELECT consumer, sheet, line, fields FROM source_row
+                       WHERE batch=? AND consumer IN (SELECT consumer FROM removal WHERE batch=?)
+                       ORDER BY rowid""", (batch, batch)
+                )
+                write_removals(folder / "report.xlsx", rows, source_rows)
                 detail = {"type": kind, "removed": len(rows)}
             elif kind == "Processing summary":
                 events = list(reversed(self.history(batch)))
@@ -332,25 +355,42 @@ class Workspace:
             self.event(db, batch, "Report saved", detail)
 
 
-def write_removals(path, rows):
+def write_removals(path, rows, source_rows):
     if not rows:
         raise BillingError("Apply at least one exclusion before exporting this report.")
-    data = []
+    originals = {}
+    for row in source_rows:
+        originals.setdefault(row["consumer"], []).append(
+            {"sheet": row["sheet"], "line": row["line"], "fields": json.loads(row["fields"])}
+        )
+    removed = []
+    source_details = []
+    linked = set()
     for row in rows:
-        originals = json.loads(row["original_fields"])
+        matches = originals.get(row["consumer"]) or json.loads(row["original_fields"])
         xml = json.loads(row["xml_fields"])
-        status = "One source row" if len(originals) == 1 else (
-            "Multiple source rows" if originals else "Source details unavailable")
-        for original in originals or [{"sheet": "", "line": "", "fields": {}}]:
-            entry = {
-                "Customer ID": row["consumer"], "Exclusion time (UTC)": row["removed_at"],
-                "Processing batch": row["batch"], "XML version": row["version"],
-                "Removal status": "Removed", "Manual error reason": row["reason"], "Source match": status,
-                "Source sheet": original["sheet"], "Source row": original["line"],
-            }
-            entry.update({f"Source · {label}": value for label, value in original["fields"].items()})
-            entry.update({f"XML · {label}": value for label, value in xml.items()})
-            data.append(entry)
-    headers = tuple(dict.fromkeys(label for entry in data for label in entry))
-    write_workbook(path, "Removed customers", headers,
-                   (tuple(entry.get(label) for label in headers) for entry in data))
+        status = "One source row" if len(matches) == 1 else (
+            "Multiple source rows" if matches else "Source details unavailable")
+        identity = {"Customer ID": row["consumer"], "Processing batch": row["batch"],
+                    "XML version": row["version"]}
+        entry = {
+            **identity, "Exclusion time (UTC)": row["removed_at"],
+            "Position in prior XML": row["xml_position"], "Removal status": "Removed",
+            "Manual error reason": row["reason"], "Source match": status,
+        }
+        entry.update({f"XML · {label}": value for label, value in xml.items()})
+        removed.append(entry)
+        key = row["version"], row["consumer"]
+        if key not in linked:
+            linked.add(key)
+            for match in matches:
+                source_details.append({
+                    **identity, "Source sheet": match["sheet"], "Source row": match["line"],
+                    **{f"Source · {label}": excel_integer(value) for label, value in match["fields"].items()},
+                })
+    book = Workbook(write_only=True)
+    for title, data in (("Removed XML records", removed), ("Original billing rows", source_details)):
+        if data:
+            headers = tuple(dict.fromkeys(label for entry in data for label in entry))
+            append_sheet(book, title, headers, (tuple(entry.get(label) for label in headers) for entry in data))
+    book.save(path)

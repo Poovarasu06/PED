@@ -7,6 +7,7 @@ import re
 
 import openpyxl
 from openpyxl.cell import WriteOnlyCell
+from openpyxl.cell.cell import ERROR_CODES
 from openpyxl.utils import get_column_letter
 import xlrd
 
@@ -20,7 +21,7 @@ MAX_ROWS = 250_000
 MAX_COLUMNS = 256
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Reading:
     consumer: str
     month: int
@@ -32,7 +33,7 @@ class Reading:
         return self.consumer, self.month, self.year, self.imported, self.exported
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SourceRow:
     consumer: str
     sheet: str
@@ -48,11 +49,11 @@ class Processed:
     defaulted_export: int
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Cell:
     value: object = None
-    format: str = ""
-    invalid: bool = False
+    number_format: str = ""
+    data_type: str = "n"
 
 
 def xlsx_rows(sheet):
@@ -60,8 +61,7 @@ def xlsx_rows(sheet):
     for row in sheet.iter_rows():
         if len(row) > MAX_COLUMNS:
             raise BillingError("A worksheet exceeds the supported column limit.")
-        yield tuple(Cell(c.value, getattr(c, "number_format", "") or "",
-                         c.data_type in {"f", "e"}) for c in row)
+        yield row
 
 
 def xls_rows(book, sheet):
@@ -78,7 +78,7 @@ def xls_rows(book, sheet):
             fmt = ""
             if cell.xf_index is not None:
                 fmt = book.format_map[book.xf_list[cell.xf_index].format_key].format_str
-            converted.append(Cell(value, fmt, cell.ctype == xlrd.XL_CELL_ERROR))
+            converted.append(Cell(value, fmt, "e" if cell.ctype == xlrd.XL_CELL_ERROR else "n"))
         yield tuple(converted)
 
 
@@ -142,14 +142,18 @@ def cell_at(row, index):
     return row[index] if index < len(row) else Cell()
 
 
+def invalid(cell):
+    return cell.data_type in {"f", "e"}
+
+
 def consumer_id(cell):
     value = cell.value
-    if cell.invalid or isinstance(value, bool):
+    if invalid(cell) or isinstance(value, bool):
         raise BillingError("The consumer ID must be text or a whole number.")
     if isinstance(value, (int, float)) and 0 <= value < 10**15 and value == int(value):
         value = str(int(value))
-        if re.fullmatch(r"0+", cell.format):
-            value = value.zfill(len(cell.format))
+        if re.fullmatch(r"0+", cell.number_format or ""):
+            value = value.zfill(len(cell.number_format))
     if not isinstance(value, str):
         raise BillingError("A consumer ID is missing or cannot be read without losing precision.")
     normalized = value.replace("-", "")
@@ -159,7 +163,7 @@ def consumer_id(cell):
 
 
 def rounded(cell):
-    if cell.invalid or isinstance(cell.value, bool):
+    if invalid(cell) or isinstance(cell.value, bool):
         raise BillingError("A reading contains a spreadsheet formula or error.")
     try:
         amount = Decimal(str(cell.value))
@@ -183,7 +187,7 @@ def original_fields(headers, row):
             while label in fields:
                 label += "_"
         value = cell.value
-        if index == 2 and isinstance(value, (int, float)) and not cell.invalid:
+        if index == 2 and isinstance(value, (int, float)) and not invalid(cell):
             value = consumer_id(cell)
         fields[label] = value
     return fields
@@ -210,7 +214,7 @@ def process(path: Path, month: int, year: int, *, allow_zero_export: bool = Fals
             result.originals.setdefault(key, []).append(
                 SourceRow(key, sheet, line, original_fields(headers, row)))
             imported = cell_at(row, 3)
-            import_value = 0 if imported.value is None and not imported.invalid else rounded(imported)
+            import_value = 0 if imported.value is None and not invalid(imported) else rounded(imported)
             if import_value == 0:
                 result.filtered += 1
                 continue
@@ -232,16 +236,20 @@ def process(path: Path, month: int, year: int, *, allow_zero_export: bool = Fals
 
 def write_workbook(path: Path, title: str, headers, rows):
     book = openpyxl.Workbook(write_only=True)
+    append_sheet(book, title, headers, rows)
+    book.save(path)
+
+
+def append_sheet(book, title, headers, rows):
     sheet = book.create_sheet(title)
     sheet.freeze_panes = "A2"
     sheet.append([text_cell(sheet, header) for header in headers])
     for row in rows:
         sheet.append([text_cell(sheet, value) for value in row])
-    book.save(path)
 
 
 def text_cell(sheet, value):
-    if isinstance(value, str):
+    if isinstance(value, str) and (value.startswith("=") or value in ERROR_CODES):
         cell = WriteOnlyCell(sheet, value=value)
         cell.data_type = "s"
         return cell

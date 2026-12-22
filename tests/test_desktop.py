@@ -82,3 +82,19 @@ def test_desktop_excel_generation_review_and_history(tmp_path, desktop):
     assert desktop.history_table.rowCount() == 3
     desktop.theme.setCurrentText("Dark")
     assert desktop.settings.value("theme") == "Dark"
+
+
+def test_one_step_excel_to_xml(tmp_path, desktop):
+    create(tmp_path)
+    desktop.nav.setCurrentRow(1)
+    desktop.excel.set_path(tmp_path / "synthetic-billing.xlsx")
+    desktop.quick_schema.set_path(SCHEMA)
+    desktop.month.setValue(11)
+    desktop.year.setValue(2030)
+    click(desktop, "Convert Excel to XML")
+    wait_job(desktop)
+    assert desktop.nav.currentRow() == 5
+    assert desktop.metric_values["validated"].text() == "Valid"
+    assert {row["kind"] for row in desktop.artifacts} == {
+        "Original Excel", "Processed Excel", "Original XML", "XSD",
+    }
