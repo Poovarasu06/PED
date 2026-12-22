@@ -210,18 +210,19 @@ def process(path: Path, month: int, year: int, *, allow_zero_export: bool = Fals
             result.originals.setdefault(key, []).append(
                 SourceRow(key, sheet, line, original_fields(headers, row)))
             imported = cell_at(row, 3)
-            if (imported.value is None and not imported.invalid) or rounded(imported) == 0:
+            import_value = 0 if imported.value is None and not imported.invalid else rounded(imported)
+            if import_value == 0:
                 result.filtered += 1
                 continue
             if headers.count(EXPORT_FIELD) > 1:
                 raise BillingError("The source contains multiple Active Export columns.")
             exported = cell_at(row, headers.index(EXPORT_FIELD)) if EXPORT_FIELD in headers else Cell()
-            if exported.value is None and not exported.invalid and allow_zero_export:
+            if EXPORT_FIELD not in headers and allow_zero_export:
                 export_value = 0
                 result.defaulted_export += 1
             else:
                 export_value = rounded(exported)
-            result.readings.append(Reading(key, month, year, rounded(imported), export_value))
+            result.readings.append(Reading(key, month, year, import_value, export_value))
         except BillingError as exc:
             raise BillingError(f"Source row {line}: {exc}") from exc
     if not result.readings:

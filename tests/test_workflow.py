@@ -186,3 +186,40 @@ def test_direct_xml_with_optional_source_and_safe_report(demo, tmp_path):
         assert records[0][col].data_type == "s"
     finally:
         book.close()
+
+
+def test_legacy_xls_preserves_formatted_id(tmp_path):
+    import xlwt
+
+    path = tmp_path / "legacy.xls"
+    book = xlwt.Workbook()
+    sheet = book.add_sheet("Synthetic legacy")
+    for index, header in enumerate(SOURCE_FIELDS + (EXPORT_FIELD,)):
+        sheet.write(0, index, header)
+    sheet.write(1, 0, "2030-11-01")
+    sheet.write(1, 1, "Synthetic")
+    sheet.write(1, 2, 123, xlwt.easyxf(num_format_str="000000"))
+    sheet.write(1, 3, 10.5)
+    sheet.write(1, 4, -1.5)
+    book.save(str(path))
+    assert process(path, 11, 2030).readings == [Reading("000123", 11, 2030, 11, -2)]
+
+
+def test_direct_xml_report_without_original_does_not_invent_fields(demo, tmp_path):
+    _, xml = demo
+    store = Workspace(tmp_path / "state")
+    batch = store.import_xml(xml, SCHEMA)
+    version, selection = store.preview(batch, "00001")
+    store.apply(batch, version, selection, approved=True, recount=True)
+    report = tmp_path / "details.xlsx"
+    store.report(batch, "Removed customer report", report)
+    book = load_workbook(report, read_only=True)
+    try:
+        headers, row = book.active.values
+        detail = dict(zip(headers, row))
+        assert detail["Customer ID"] == "00001"
+        assert detail["Source match"] == "Source details unavailable"
+        assert detail["Manual error reason"] is None
+        assert detail["XML · ActiveImport"] == "10"
+    finally:
+        book.close()

@@ -7,8 +7,8 @@ import shutil
 import sqlite3
 from uuid import uuid4
 
-from .excel import PROCESSED_FIELDS, Reading, original_index, process, write_workbook
-from .files import BillingError, MAX_SCHEMA, MAX_XML, check_size, inspect_excel_archive, save_as
+from .excel import PROCESSED_FIELDS, Reading, original_index, process, workbook_rows, write_workbook
+from .files import BillingError, MAX_SCHEMA, MAX_XML, check_size, save_as
 from .xmlio import Format, exclude, review
 
 SCHEMA = """
@@ -104,7 +104,8 @@ class Workspace:
                                (folder.name, now(), kind))
                 yield folder, db
         except BaseException:
-            shutil.rmtree(folder)
+            if folder.exists():
+                shutil.rmtree(folder)
             raise
 
     @staticmethod
@@ -146,7 +147,8 @@ class Workspace:
                     raise BillingError("Choose an .xlsm macro reference workbook.")
                 reference = self.snapshot(folder, template, "macro-reference")
                 try:
-                    inspect_excel_archive(reference)
+                    with workbook_rows(reference):
+                        pass
                 except Exception as exc:
                     raise BillingError("The macro reference is not a readable .xlsm file.") from exc
                 self.register(db, batch, "Macro reference", 0, reference, template.name)
