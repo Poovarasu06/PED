@@ -1,30 +1,30 @@
 # PED browser workflow
 
-The GitHub-hosted app runs in a browser tab. Choose the billing workbook and select **CSU** or **SR**. The app reads `.xlsx` and `.xlsm` data without running embedded macros. Files, consumer IDs and reports stay in browser memory until downloaded or the tab is closed.
+The web app prepares files for the billing and consumer-update tabs of the government portal. Choose a billing workbook in `.xlsx` or `.xlsm` format, or open a full SR XML you have already generated. The app reads workbook data without running embedded macros. Files, consumer IDs and reports stay in browser memory until downloaded or the tab is closed.
 
-## Convert and reconcile
+## Billing process
 
-1. Choose the billing workbook. Pick **CSU · Smart consumers** or **SR · Smart meter readings** in **XML format**.
-2. Confirm the upload date and billing cycle. For **SR**, enter the reading month and year separately from the upload date.
-3. Click **Generate XML** and download the original XML. Switch formats to generate the other file from the same workbook. Both exports include every eligible row, in workbook order. Submit the appropriate XML to the portal manually.
-4. Select the format the portal rejected. Paste the failed ConsumerNo values, select **Review exclusions**, and check the projected counts. Confirm **Remove all XML records for the matched IDs**, then click **Apply exclusions**.
-5. Download the corrected XML for resubmission and the separate Excel report. Each format keeps its own counts and removed records. A second attempt uses that format's latest XML. The corrected XML keeps the portal reference and filename. If your browser adds a suffix such as `(1)` when saving a file, use a separate folder to keep the exact portal filename.
-6. To start from an existing XML, choose **open an existing portal XML**. The app detects whether it is CSU or SR. Original workbook rows are included in the report when the browser session generated that XML from Excel.
+1. **Prepare the full SR.** Choose the workbook, confirm the upload date and billing cycle, and set the reading month and year. Click **Generate full SR**, download it, and submit it in the portal's billing tab.
+2. **Prepare CSU consumer updates.** Paste the first ConsumerNo list returned by the portal into **ConsumerNo values to update**. Click **Review CSU IDs** and verify the matches. Download the CSU and upload it in the portal's consumer-update tab. CSU includes one record per matched consumer and leaves the full SR intact.
+3. **Resubmit the full SR.** After the consumer update completes, use **Download same full SR** and submit it in the billing tab again. It contains the same readings and filename as the original.
+4. **Remove final billing rejections.** If the portal returns another list of ConsumerNo values to remove, paste only that later list in **Later rejected ConsumerNo values**. Review the counts, confirm, and apply exclusions. Download the corrected SR for billing and the separate Excel report of removed readings. A further exclusion uses the latest corrected SR, while the original full SR stays available.
+
+An SR file can be loaded directly to start at any applicable step. To create a matching CSU, the SR reference inside the file must follow the standard name pattern below. When a browser adds a suffix such as `(1)` to a download, use a separate folder to keep the original portal filename. Portal uploads and updates are manual.
 
 ## Portal mappings
 
-| Format | Root | Record fields | File name |
+| File | Root | Record fields | File name |
 | --- | --- | --- | --- |
-| CSU | `SMARTCONSUMERS` | `ConsumerNo`, `IsSmart` | `CSUddmmyy-CCCC.xml` |
-| SR | `SMART_METER_READINGS` | `ConsumerNo`, `MeterReadingMonth`, `MeterReadingYear`, `ActiveImport`, `ActiveExport` | `SRddmmyy-CCCC.xml` |
+| Full or corrected SR | `SMART_METER_READINGS` | `ConsumerNo`, `MeterReadingMonth`, `MeterReadingYear`, `ActiveImport`, `ActiveExport` | `SRddmmyy-CCCC.xml` |
+| Consumer-update CSU | `SMARTCONSUMERS` | `ConsumerNo`, `IsSmart` | `CSUddmmyy-CCCC.xml` |
 
-Both files use the same eligible rows and preserve ConsumerNo text, including leading zeroes and letter suffixes. The app removes hyphens from workbook IDs and skips rows with blank Active Import or Active Import that rounds to zero. Generated CSU rows use `IsSmart=1`. SR uses the selected reading period and rounds both readings to the nearest integer, with halves rounded away from zero. If an eligible row lacks a numeric Active Export, SR stops and identifies the row to correct. The SR schema requires at least one reading.
+The full SR includes every eligible workbook row in order. Rows with blank Active Import or Active Import that rounds to zero are skipped. SR uses the selected reading period and rounds import and export to the nearest integer, with halves rounded away from zero. An eligible row with a missing or invalid Active Export must be corrected before SR generation. The SR schema requires at least one reading.
 
-Both formats include `REFERENCE`, `UPLOAD_DATE`, and `COUNT`. SR also writes `BILL_MONTH` and `BILL_YEAR`. The upload date defaults to today in Puducherry. The app takes the cycle from a filename segment such as `40-93` or a common four-digit ConsumerNo prefix. Enter the cycle if the app cannot detect it.
+The CSU uses only IDs in the first portal list that match the full SR, in their SR order. Repeated IDs are included once and generated rows use `IsSmart=1`. Review flags any IDs missing from the full SR before creating the CSU. For the later SR exclusions, all readings under a confirmed ID are removed. Both paths preserve ID text, including leading zeros and letter suffixes.
 
-For the **Consumer Number** layout, the accepted workbook headers start with `Date`, `Name`, `Consumer Number`, `Active Energy Import(kWh_Imp)` and `Active Energy Export(kWh_Exp)`. The older **Reference Code** layout also uses the shared eligibility rule.
+Both formats include `REFERENCE`, `UPLOAD_DATE`, and `COUNT`. SR also writes `BILL_MONTH` and `BILL_YEAR`. The CSU keeps the original SR's upload date and cycle reference. For a new SR, the upload date defaults to today in Puducherry. The app takes the cycle from a filename segment such as `40-93` or a common four-digit ConsumerNo prefix. Enter it if the app cannot detect it.
 
-The browser checks the structure and field types. The supplied `SmartMeterReadings.xsd` applies to SR. The CSU structure is based on the supplied portal examples.
+For the **Consumer Number** workbook layout, headers start with `Date`, `Name`, `Consumer Number`, `Active Energy Import(kWh_Imp)` and `Active Energy Export(kWh_Exp)`. The older **Reference Code** layout also works when it includes Active Export. The app removes hyphens from workbook IDs, as in the supplied samples. The browser checks the portal XML structure and field types. The supplied `SmartMeterReadings.xsd` applies to SR. The CSU structure is based on the supplied portal example.
 
 ## Build and publish
 

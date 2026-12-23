@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  encodeXml, portalMetadata, reviewIds, roundedReading, suggestCycle, todayInPuducherry,
+  csuMetadataForSr, encodeXml, portalMetadata, reviewCsuUpdates, reviewIds, roundedReading, suggestCycle, todayInPuducherry,
 } from '../src/billing.js';
 
 test('uses the portal filename and upload date pattern', () => {
@@ -47,4 +47,17 @@ test('writes SR metadata and integer readings in the schema order', () => {
   assert.equal(roundedReading('9223372036854775807'), '9223372036854775807');
   assert.throws(() => roundedReading('9223372036854775807.5'), /integer range/u);
   assert.throws(() => roundedReading(''), /numeric/u);
+});
+
+test('CSU includes each portal update ID once and leaves the SR readings intact', () => {
+  const sr = {
+    kind: 'SR', reference: 'SR231230-0012', uploadDate: '23122030',
+    records: [{ id: '001203' }, { id: '001201' }, { id: '001203' }, { id: '001202' }],
+  };
+  const review = reviewCsuUpdates('001201 001203 001203 unknown', sr.records);
+  assert.deepEqual(review.updates, [{ id: '001203', smart: '1' }, { id: '001201', smart: '1' }]);
+  assert.deepEqual(review.unmatched, ['unknown']);
+  assert.equal(review.duplicates, 1);
+  assert.equal(sr.records.length, 4);
+  assert.deepEqual(csuMetadataForSr(sr), { reference: 'CSU231230-0012', date: '23122030' });
 });

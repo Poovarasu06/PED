@@ -205,7 +205,7 @@ export function readXml(text) {
     if (!records.length || (month !== null && !validPeriod(month, 2000)) ||
         (year !== null && !validPeriod(1, year))) throw new Error('The SR XML needs at least one reading and a valid billing period.');
   }
-  return { document, kind, reference, records };
+  return { document, kind, reference, uploadDate: date, records };
 }
 
 export function reviewIds(pasted, records) {
@@ -227,6 +227,21 @@ export function reviewIds(pasted, records) {
     unmatched: Array.from(ids).filter(id => !tally.has(id)),
     positions, remaining: records.length - positions.length,
   };
+}
+
+export function reviewCsuUpdates(pasted, records) {
+  const review = reviewIds(pasted, records);
+  const uniqueIds = new Set(review.positions.map(position => records[position].id));
+  const updates = Array.from(uniqueIds, id => ({ id, smart: '1' }));
+  return { ...review, updates };
+}
+
+export function csuMetadataForSr(sr) {
+  const reference = /^SR(\d{6}-\d{4})$/u.exec(sr.reference);
+  if (sr.kind !== 'SR' || !reference) {
+    throw new Error('The full SR must have a reference in SRddmmyy-CCCC format to generate its matching CSU.');
+  }
+  return { reference: `CSU${reference[1]}`, date: sr.uploadDate };
 }
 
 export function reconcileXml(base, review) {

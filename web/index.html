@@ -14,49 +14,61 @@
   <header class="site-header">
     <div class="shell header-inner">
       <a href="#" class="wordmark"><span class="mark" aria-hidden="true">P</span><span>PED Bill Cycle</span></a>
-      <nav aria-label="Main navigation"><a href="#convert">Convert</a><a href="#reconcile">Reconcile</a></nav>
+      <nav aria-label="Main navigation"><a href="#convert">Full SR</a><a href="#consumer-updates">CSU updates</a><a href="#reconcile">Final SR</a></nav>
     </div>
   </header>
   <main class="shell">
     <div class="intro">
       <p class="department">Puducherry Electricity Department</p>
       <h1>Billing file workspace</h1>
-      <p>Convert a billing workbook to portal XML, then remove the consumers flagged by the portal.</p>
+      <p>Prepare the full billing file, update consumers flagged by the portal, and reconcile the final SR.</p>
     </div>
     <div class="workspace">
       <div class="workflow">
         <section class="card" id="convert" aria-labelledby="convert-title">
-          <div class="card-heading"><span class="step" aria-hidden="true">1</span><h2 id="convert-title">Convert Excel to XML</h2></div>
-          <p class="description">Choose a billing workbook. CSU and SR use the same eligible rows.</p>
+          <div class="card-heading"><span class="step" aria-hidden="true">1</span><h2 id="convert-title">Prepare the full SR</h2></div>
+          <p class="description">Start with the billing workbook or <label for="xml-file" class="inline-upload">open an existing SR XML</label><input type="file" id="xml-file" accept=".xml,application/xml,text/xml" class="visually-hidden">. Upload the full SR in the portal’s billing tab.</p>
           <label class="file-drop" for="workbook">
             <span class="file-title">Choose billing workbook</span>
             <span class="file-caption" id="workbook-name">Excel .xlsx or .xlsm</span>
             <input type="file" id="workbook" accept=".xlsx,.xlsm">
           </label>
           <div class="fields">
-            <label for="xml-format">XML format
-              <select id="xml-format">
-                <option value="CSU">CSU · Smart consumers</option>
-                <option value="SR">SR · Smart meter readings</option>
-              </select>
-            </label>
-            <label for="reading-period" id="period-field" hidden>Reading month and year
+            <label for="reading-period">Reading month and year
               <input type="month" id="reading-period">
             </label>
             <label for="upload-date">Portal upload date<input type="date" id="upload-date"></label>
             <label for="cycle">Billing cycle<input type="text" id="cycle" inputmode="numeric" maxlength="5" placeholder="Auto-detected"></label>
           </div>
           <div class="actions">
-            <button type="button" class="primary" id="regenerate" disabled>Generate XML</button>
-            <button type="button" class="secondary" id="original" disabled>Download original XML</button>
+            <button type="button" class="primary" id="regenerate" disabled>Generate full SR</button>
+            <button type="button" class="secondary" id="original" disabled>Download full SR</button>
           </div>
           <p class="description status" id="conversion-status" role="status" aria-live="polite"></p>
         </section>
+        <section class="card" id="consumer-updates" aria-labelledby="updates-title">
+          <div class="card-heading"><span class="step" aria-hidden="true">2</span><h2 id="updates-title">Prepare CSU consumer updates</h2></div>
+          <p class="description">Paste the first list from the portal. Upload the CSU in the consumer-update tab, then submit the same full SR again.</p>
+          <label for="update-ids">ConsumerNo values to update</label>
+          <textarea id="update-ids" rows="4" maxlength="2000000" placeholder="Paste the IDs that need a consumer update."></textarea>
+          <div class="actions">
+            <button type="button" class="primary" id="review-updates" disabled>Review CSU IDs</button>
+            <button type="button" class="secondary" id="download-csu" disabled>Download CSU</button>
+            <button type="button" class="secondary" id="retry-sr" disabled>Download same full SR</button>
+          </div>
+          <p class="description status" id="updates-status" role="status" aria-live="polite"></p>
+          <div class="review" id="updates-review" hidden>
+            <div class="review-lists">
+              <div><h3>Consumers in CSU</h3><pre id="update-matches"></pre></div>
+              <div><h3>IDs missing from the full SR</h3><pre id="update-unmatched"></pre></div>
+            </div>
+          </div>
+        </section>
         <section class="card" id="reconcile" aria-labelledby="reconcile-title">
-          <div class="card-heading"><span class="step" aria-hidden="true">2</span><h2 id="reconcile-title">Remove failed consumers</h2></div>
-          <p class="description">Use the selected CSU or SR batch, or <label for="xml-file" class="inline-upload">open an existing portal XML</label><input type="file" id="xml-file" accept=".xml,application/xml,text/xml" class="visually-hidden">.</p>
-          <label for="ids">Failed ConsumerNo values</label>
-          <textarea id="ids" rows="4" maxlength="2000000" placeholder="Paste IDs from the portal, one per line or separated by commas."></textarea>
+          <div class="card-heading"><span class="step" aria-hidden="true">3</span><h2 id="reconcile-title">Remove final billing rejections</h2></div>
+          <p class="description">After resubmitting the full SR, paste the later IDs the portal says to exclude from billing.</p>
+          <label for="ids">Later rejected ConsumerNo values</label>
+          <textarea id="ids" rows="4" maxlength="2000000" placeholder="Paste only the IDs to remove from the SR."></textarea>
           <div class="actions"><button type="button" class="primary" id="review-button">Review exclusions</button></div>
           <p class="description status" id="review-status" role="status" aria-live="polite"></p>
           <div class="review" id="review" hidden>
@@ -65,21 +77,21 @@
               <div><h3>Matched IDs</h3><pre id="matched-list"></pre></div>
               <div><h3>Unmatched IDs</h3><pre id="unmatched-list"></pre></div>
             </div>
-            <label class="check" for="confirm"><input type="checkbox" id="confirm"> Remove all XML records for the matched IDs.</label>
+            <label class="check" for="confirm"><input type="checkbox" id="confirm"> Remove all SR readings for the matched IDs.</label>
             <button type="button" class="primary" id="apply" disabled>Apply exclusions</button>
           </div>
         </section>
       </div>
       <aside class="card summary" aria-labelledby="summary-title">
-        <h2 id="summary-title">Batch summary</h2>
-        <p class="description" id="batch-name">A workbook or XML will appear here after processing.</p>
+        <h2 id="summary-title">SR batch summary</h2>
+        <p class="description" id="batch-name">The SR counts will appear after processing.</p>
         <dl class="statistics">
           <div><dt>Original records</dt><dd id="total">—</dd></div>
           <div><dt>Remaining</dt><dd id="remaining">—</dd></div>
           <div><dt>Removed</dt><dd id="removed">—</dd></div>
         </dl>
         <div class="downloads">
-          <button type="button" class="primary" id="download-current" disabled>Download corrected XML</button>
+          <button type="button" class="primary" id="download-current" disabled>Download corrected SR</button>
           <button type="button" class="secondary" id="download-report" disabled>Download removed records (.xlsx)</button>
         </div>
         <p class="description status" id="download-status" role="status"></p>

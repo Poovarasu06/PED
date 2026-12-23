@@ -13,7 +13,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; }
 a { color: var(--accent); }
-button, input, select, textarea { font: inherit; }
+button, input, textarea { font: inherit; }
 :focus-visible { outline: 3px solid #507ee4; outline-offset: 3px; }
 .shell { max-width: 1160px; margin-inline: auto; padding-inline: 28px; }
 .site-header { background: var(--surface); border-bottom: 1px solid var(--line); }
@@ -42,7 +42,7 @@ h3 { font-size: 13px; margin: 0 0 6px; }
 .file-caption { color: var(--muted); font-weight: 400; font-size: 13px; max-width: 100%; overflow-wrap: anywhere; padding-inline: 12px; }
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0; }
 label { font-size: 14px; font-weight: 650; }
-.fields input, .fields select, textarea { width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 9px; margin-top: 6px; padding: 10px; color: #192438; background: var(--surface); }
+.fields input, textarea { width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 9px; margin-top: 6px; padding: 10px; color: #192438; background: var(--surface); }
 textarea { display: block; resize: vertical; margin-bottom: 12px; line-height: 1.5; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 button { padding: 10px 14px; min-height: 40px; border: 1px solid transparent; border-radius: 9px; font-size: 14px; font-weight: 650; cursor: pointer; }
