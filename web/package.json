@@ -1,0 +1,17 @@
+{
+  "name": "ped-bill-cycle-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "test:browser": "node tests/browser.mjs"
+  },
+  "dependencies": {
+    "fflate": "0.8.4"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.1",
+    "playwright": "1.60.0"
+  }
+}
