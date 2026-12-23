@@ -27,15 +27,28 @@
       <div class="workflow">
         <section class="card" id="convert" aria-labelledby="convert-title">
           <div class="card-heading"><span class="step" aria-hidden="true">1</span><h2 id="convert-title">Convert Excel to XML</h2></div>
-          <p class="description">Choose the original billing workbook. The portal format is built in.</p>
+          <p class="description">Choose the original billing workbook, then select CSU or SR.</p>
           <label class="file-drop" for="workbook">
             <span class="file-title">Choose billing workbook</span>
             <span class="file-caption" id="workbook-name">Excel .xlsx or .xlsm</span>
             <input type="file" id="workbook" accept=".xlsx,.xlsm">
           </label>
           <div class="fields">
+            <label for="xml-format">XML format
+              <select id="xml-format">
+                <option value="CSU">CSU · Smart consumers</option>
+                <option value="SR">SR · Smart meter readings</option>
+              </select>
+            </label>
+            <label for="reading-period" id="period-field" hidden>Reading month and year
+              <input type="month" id="reading-period">
+            </label>
             <label for="upload-date">Portal upload date<input type="date" id="upload-date"></label>
             <label for="cycle">Billing cycle<input type="text" id="cycle" inputmode="numeric" maxlength="5" placeholder="Auto-detected"></label>
+          </div>
+          <div class="approved" id="approved-field" hidden>
+            <label for="approved-ids">Approved ConsumerNo values for <span id="approved-format">CSU</span></label>
+            <textarea id="approved-ids" rows="3" maxlength="2000000" placeholder="Paste the IDs to include in this export."></textarea>
           </div>
           <div class="actions">
             <button type="button" class="primary" id="regenerate" disabled>Generate XML</button>
@@ -45,7 +58,7 @@
         </section>
         <section class="card" id="reconcile" aria-labelledby="reconcile-title">
           <div class="card-heading"><span class="step" aria-hidden="true">2</span><h2 id="reconcile-title">Remove failed consumers</h2></div>
-          <p class="description">Use the XML generated above, or <label for="xml-file" class="inline-upload">open an existing portal XML</label><input type="file" id="xml-file" accept=".xml,application/xml,text/xml" class="visually-hidden">.</p>
+          <p class="description">Use the selected CSU or SR batch, or <label for="xml-file" class="inline-upload">open an existing portal XML</label><input type="file" id="xml-file" accept=".xml,application/xml,text/xml" class="visually-hidden">.</p>
           <label for="ids">Failed ConsumerNo values</label>
           <textarea id="ids" rows="4" maxlength="2000000" placeholder="Paste IDs from the portal, one per line or separated by commas."></textarea>
           <div class="actions"><button type="button" class="primary" id="review-button">Review exclusions</button></div>

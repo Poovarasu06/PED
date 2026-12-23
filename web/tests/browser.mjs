@@ -93,6 +93,77 @@ try {
   await page.locator('#confirm').check();
   await page.locator('#apply').click();
   assert.equal(await page.locator('#remaining').textContent(), '1');
+
+  await page.reload();
+  const billingWorkbook = writeWorkbook([{ name: 'Synthetic', rows: [
+    ['Date', 'Name', 'Consumer Number', 'Active Energy Import(kWh_Imp)', 'Active Energy Export(kWh_Exp)'],
+    ['2030-12-22', 'Meter A', '00-1201', '8.5', '1.5'],
+    ['2030-12-22', 'Meter B', '00-1202', '11.2', '0'],
+    ['2030-12-22', 'Meter C', '00-1203', '3', '0'],
+  ] }]);
+  await page.locator('#upload-date').fill('2030-12-23');
+  await page.locator('#workbook').setInputFiles({
+    name: 'synthetic 00-12.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: Buffer.from(billingWorkbook),
+  });
+  await page.locator('#approved-ids').waitFor();
+  assert.equal(await page.locator('#original').isDisabled(), true);
+  await page.locator('#approved-ids').fill('001201,001203');
+  await page.locator('#regenerate').click();
+  assert.equal(await page.locator('#total').textContent(), '2');
+  await page.locator('#xml-format').selectOption('SR');
+  await page.locator('#reading-period').fill('2030-11');
+  await page.locator('#approved-ids').fill('001201,001202');
+  await page.locator('#regenerate').click();
+  const [srFile] = await Promise.all([page.waitForEvent('download'), page.locator('#original').click()]);
+  const originalSr = await readFile(await srFile.path(), 'utf8');
+  assert.equal(srFile.suggestedFilename(), 'SR231230-0012.xml');
+  assert.match(originalSr, /<ActiveImport>9<\/ActiveImport>/u);
+  assert.match(originalSr, /<ActiveExport>2<\/ActiveExport>/u);
+  await page.locator('#ids').fill('001201,001202');
+  await page.locator('#review-button').click();
+  await page.locator('#confirm').check();
+  assert.equal(await page.locator('#apply').isDisabled(), true);
+  await page.locator('#ids').fill('001201');
+  await page.locator('#review-button').click();
+  await page.locator('#confirm').check();
+  await page.locator('#apply').click();
+  assert.equal(await page.locator('#remaining').textContent(), '1');
+  const [srReport] = await Promise.all([page.waitForEvent('download'), page.locator('#download-report').click()]);
+  assert.match(srReport.suggestedFilename(), /^SR.*-removed\.xlsx$/u);
+  const reportSheet = strFromU8(unzipSync(await readFile(await srReport.path()))['xl/worksheets/sheet1.xml']);
+  assert.match(reportSheet, /ActiveExport/u);
+  assert.match(reportSheet, /001201/u);
+  await page.locator('#xml-format').selectOption('CSU');
+  assert.equal(await page.locator('#remaining').textContent(), '2');
+  await page.locator('#xml-format').selectOption('SR');
+  assert.equal(await page.locator('#remaining').textContent(), '1');
+  await page.reload();
+  await page.locator('#xml-file').setInputFiles({
+    name: 'original-sr.xml', mimeType: 'application/xml', buffer: Buffer.from(originalSr),
+  });
+  await page.waitForFunction(() => document.querySelector('#xml-format').value === 'SR');
+  assert.equal(await page.locator('#total').textContent(), '2');
+
+  const dualWorkbook = process.env.PED_DUAL_WORKBOOK;
+  if (dualWorkbook && process.env.PED_DUAL_CSU && process.env.PED_DUAL_SR) {
+    await page.reload();
+    await page.locator('#upload-date').fill('2026-12-23');
+    await page.locator('#workbook').setInputFiles(dualWorkbook);
+    await page.locator('#approved-ids').waitFor();
+    for (const [kind, file] of [['CSU', process.env.PED_DUAL_CSU], ['SR', process.env.PED_DUAL_SR]]) {
+      const expected = await readFile(file, 'utf8');
+      const ids = Array.from(expected.matchAll(/<ConsumerNo>([A-Za-z0-9]+)<\/ConsumerNo>/gu), match => match[1]);
+      await page.locator('#xml-format').selectOption(kind);
+      if (kind === 'SR') await page.locator('#reading-period').fill('2026-11');
+      await page.locator('#approved-ids').fill(ids.join('\n'));
+      await page.locator('#regenerate').click();
+      assert.equal(await page.locator('#total').textContent(), String(ids.length), await page.locator('#conversion-status').textContent());
+      const [exported] = await Promise.all([page.waitForEvent('download'), page.locator('#original').click()]);
+      assert.ok(await readFile(await exported.path(), 'utf8') === expected, `${kind} must match the supplied XML byte for byte`);
+      console.log(`Supplied ${kind} sample matched byte for byte (${ids.length} approved IDs).`);
+    }
+  }
   assert.ok(requests.every(request => request.startsWith(url + '/')));
   assert.deepEqual(errors, []);
   console.log('Browser workflow passed, including conversion, reviewed exclusions, XML/report downloads and XML import.');

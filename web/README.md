@@ -1,22 +1,31 @@
 # PED browser workflow
 
-The hosted app runs in a browser tab. Choose the billing workbook to generate the portal XML. The app reads data from `.xlsx` or `.xlsm` and never runs embedded macros. The portal format is built in. The GitHub Pages site itself is public, and files, customer IDs and reports stay in browser memory until downloaded or the tab is closed.
+The GitHub-hosted app runs in a browser tab. Choose the billing workbook and select **CSU** or **SR**. The app reads `.xlsx` and `.xlsm` data without running embedded macros. Files, consumer IDs and reports stay in browser memory until downloaded or the tab is closed.
 
 ## Convert and reconcile
 
-1. Open the site and choose the billing workbook. Review the upload date and cycle picked by the app. If either needs a change, edit it and click **Generate XML**.
-2. Download the original XML and submit it to the portal manually.
-3. Paste the failed ConsumerNo values, select **Review exclusions**, and check the projected counts. Confirm **Remove all XML records for the matched IDs**, then click **Apply exclusions**.
-4. Download the corrected XML for resubmission and the separate Excel report for your records. A second attempt uses the latest XML and adds to the report. The corrected download keeps the portal reference and filename. Your browser may add an extension such as `(1)` if the original is already in Downloads. Save the corrected file in a separate folder or use its exact reference filename for portal submission.
-5. If you already have the XML, use **open an existing portal XML** under **Remove failed consumers**. The report includes the removed XML records. Original workbook rows are available when the same session generated the XML from Excel.
+1. Choose the billing workbook. Pick **CSU · Smart consumers** or **SR · Smart meter readings** in **XML format**.
+2. Confirm the upload date and billing cycle. For **SR**, enter the reading month and year separately from the upload date.
+3. For workbooks with **Consumer Number** headers, paste the approved ConsumerNo values for the selected format. **SR** also requires an approved list with the older workbook layout. An ID can be approved for both formats. For the older **Reference Code** layout, the existing CSU conversion automatically uses the nonzero import rows.
+4. Click **Generate XML** and download the original XML. You can switch formats and generate the other file from the same workbook. Submit the appropriate XML to the portal manually.
+5. Select the format the portal rejected. Paste the failed ConsumerNo values, select **Review exclusions**, and check the projected counts. Confirm **Remove all XML records for the matched IDs**, then click **Apply exclusions**.
+6. Download the corrected XML for resubmission and the separate Excel report. Each format keeps its own counts and removed records. A second attempt uses that format's latest XML. The corrected XML keeps the portal reference and filename. If your browser adds a suffix such as `(1)` when saving a file, use a separate folder to keep the exact portal filename.
+7. To start from an existing XML, choose **open an existing portal XML**. The app detects whether it is CSU or SR. Original workbook rows are included in the report when the browser session generated that XML from Excel.
 
-## Confirmed portal mapping
+## Portal mappings
 
-The supplied portal example uses `SMARTCONSUMERS` and `SMARTCONSUMER`. The known workbook layout starts with `Date`, `MP Name`, `Reference Code`, and `Active Import(kWh)`. The app removes hyphens in Reference Code, keeps leading zeros and letters, drops blank or zero-rounded imports, and writes the surviving ConsumerNo values in workbook order. Each generated record uses `IsSmart=1`, as in every record of the supplied example. The XML includes `REFERENCE`, `UPLOAD_DATE`, and a record `COUNT`.
+| Format | Root | Record fields | File name |
+| --- | --- | --- | --- |
+| CSU | `SMARTCONSUMERS` | `ConsumerNo`, `IsSmart` | `CSUddmmyy-CCCC.xml` |
+| SR | `SMART_METER_READINGS` | `ConsumerNo`, `MeterReadingMonth`, `MeterReadingYear`, `ActiveImport`, `ActiveExport` | `SRddmmyy-CCCC.xml` |
 
-The cycle is taken from the workbook name if it contains a pattern such as `42-11`. Otherwise a common four-character numeric ConsumerNo prefix can supply the cycle. If the app cannot detect one, it asks for the cycle. The upload date defaults to the current date in Puducherry. Both fields are editable. The example uses names in the form `CSUddmmyy-CCCC.xml`.
+Both files use workbook order and preserve ConsumerNo text, including leading zeroes and letter suffixes. The app removes hyphens from workbook IDs, as in the samples. Generated CSU rows use `IsSmart=1`. SR uses the selected reading period and rounds both readings to the nearest integer, with halves rounded away from zero. An SR export needs a numeric import and export for each selected row. The SR schema requires at least one reading.
 
-The browser app validates the format shown by the portal example. The supplied `SmartMeterReadings.xsd` describes a separate `SMART_METER_READINGS` export used by the desktop app. Use an official `SMARTCONSUMERS` schema to add official XSD validation if the portal provides one.
+Both formats include `REFERENCE`, `UPLOAD_DATE`, and `COUNT`. SR also writes `BILL_MONTH` and `BILL_YEAR`. The upload date defaults to today in Puducherry. The app takes the cycle from a filename segment such as `40-93` or a common four-digit ConsumerNo prefix. Enter the cycle if the app cannot detect it.
+
+For the **Consumer Number** layout, the accepted workbook headers start with `Date`, `Name`, `Consumer Number`, `Active Energy Import(kWh_Imp)` and `Active Energy Export(kWh_Exp)`. The two supplied exports used different and partly overlapping sets of IDs. An automatic rule for deciding CSU or SR membership has not been supplied, so each export uses the IDs approved by the operator.
+
+The browser checks the structure and field types. The supplied `SmartMeterReadings.xsd` applies to SR. The CSU structure is based on the supplied portal examples.
 
 ## Build and publish
 
@@ -29,4 +38,4 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-GitHub Pages must be enabled under **Settings → Pages**, with **GitHub Actions** as the source. The **PED website** workflow builds and publishes `web/dist` from the development branch. If the `github-pages` environment has a deployment branch restriction, allow `development/ped-bill-cycle`. The desktop workflow and source remain available in the same repository.
+GitHub Pages must be enabled under **Settings → Pages**, with **GitHub Actions** as the source. The **PED website** workflow builds and publishes `web/dist` from the development branch. If the `github-pages` environment has a deployment branch restriction, allow `development/ped-bill-cycle`. The desktop app remains available in the same repository.
