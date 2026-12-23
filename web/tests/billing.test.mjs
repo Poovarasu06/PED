@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  chooseRecords, encodeXml, portalMetadata, reviewIds, roundedReading, suggestCycle, todayInPuducherry,
+  encodeXml, portalMetadata, reviewIds, roundedReading, suggestCycle, todayInPuducherry,
 } from '../src/billing.js';
 
 test('uses the portal filename and upload date pattern', () => {
@@ -47,12 +47,4 @@ test('writes SR metadata and integer readings in the schema order', () => {
   assert.equal(roundedReading('9223372036854775807'), '9223372036854775807');
   assert.throws(() => roundedReading('9223372036854775807.5'), /integer range/u);
   assert.throws(() => roundedReading(''), /numeric/u);
-});
-
-test('honors independently approved IDs in workbook order', () => {
-  const source = { layout: 'consumer', records: [{ id: '0001' }, { id: '0002' }, { id: '0003' }] };
-  assert.deepEqual(chooseRecords(source, 'CSU', '0003,0001,0001'), [source.records[0], source.records[2]]);
-  assert.deepEqual(chooseRecords(source, 'SR', '0002'), [source.records[1]]);
-  assert.throws(() => chooseRecords(source, 'SR', ''), /approved/u);
-  assert.throws(() => chooseRecords(source, 'CSU', '1'), /missing/u);
 });

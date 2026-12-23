@@ -100,27 +100,29 @@ try {
     ['2030-12-22', 'Meter A', '00-1201', '8.5', '1.5'],
     ['2030-12-22', 'Meter B', '00-1202', '11.2', '0'],
     ['2030-12-22', 'Meter C', '00-1203', '3', '0'],
+    ['2030-12-22', 'Meter D', '00-1204', '0.49', '4'],
+    ['2030-12-22', 'Meter E', '00-1205', '', '1'],
   ] }]);
   await page.locator('#upload-date').fill('2030-12-23');
   await page.locator('#workbook').setInputFiles({
     name: 'synthetic 00-12.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     buffer: Buffer.from(billingWorkbook),
   });
-  await page.locator('#approved-ids').waitFor();
-  assert.equal(await page.locator('#original').isDisabled(), true);
-  await page.locator('#approved-ids').fill('001201,001203');
-  await page.locator('#regenerate').click();
-  assert.equal(await page.locator('#total').textContent(), '2');
+  await page.waitForFunction(() => document.querySelector('#total').textContent === '3');
+  const [csuFile] = await Promise.all([page.waitForEvent('download'), page.locator('#original').click()]);
+  const originalCsu = await readFile(await csuFile.path(), 'utf8');
   await page.locator('#xml-format').selectOption('SR');
   await page.locator('#reading-period').fill('2030-11');
-  await page.locator('#approved-ids').fill('001201,001202');
   await page.locator('#regenerate').click();
   const [srFile] = await Promise.all([page.waitForEvent('download'), page.locator('#original').click()]);
   const originalSr = await readFile(await srFile.path(), 'utf8');
+  const xmlIds = xml => Array.from(xml.matchAll(/<ConsumerNo>([A-Za-z0-9]+)<\/ConsumerNo>/gu), match => match[1]);
+  assert.deepEqual(xmlIds(originalCsu), ['001201', '001202', '001203']);
+  assert.deepEqual(xmlIds(originalSr), xmlIds(originalCsu));
   assert.equal(srFile.suggestedFilename(), 'SR231230-0012.xml');
   assert.match(originalSr, /<ActiveImport>9<\/ActiveImport>/u);
   assert.match(originalSr, /<ActiveExport>2<\/ActiveExport>/u);
-  await page.locator('#ids').fill('001201,001202');
+  await page.locator('#ids').fill('001201,001202,001203');
   await page.locator('#review-button').click();
   await page.locator('#confirm').check();
   assert.equal(await page.locator('#apply').isDisabled(), true);
@@ -128,41 +130,51 @@ try {
   await page.locator('#review-button').click();
   await page.locator('#confirm').check();
   await page.locator('#apply').click();
-  assert.equal(await page.locator('#remaining').textContent(), '1');
+  assert.equal(await page.locator('#remaining').textContent(), '2');
   const [srReport] = await Promise.all([page.waitForEvent('download'), page.locator('#download-report').click()]);
   assert.match(srReport.suggestedFilename(), /^SR.*-removed\.xlsx$/u);
   const reportSheet = strFromU8(unzipSync(await readFile(await srReport.path()))['xl/worksheets/sheet1.xml']);
   assert.match(reportSheet, /ActiveExport/u);
   assert.match(reportSheet, /001201/u);
   await page.locator('#xml-format').selectOption('CSU');
-  assert.equal(await page.locator('#remaining').textContent(), '2');
+  assert.equal(await page.locator('#remaining').textContent(), '3');
   await page.locator('#xml-format').selectOption('SR');
-  assert.equal(await page.locator('#remaining').textContent(), '1');
+  assert.equal(await page.locator('#remaining').textContent(), '2');
   await page.reload();
   await page.locator('#xml-file').setInputFiles({
     name: 'original-sr.xml', mimeType: 'application/xml', buffer: Buffer.from(originalSr),
   });
   await page.waitForFunction(() => document.querySelector('#xml-format').value === 'SR');
-  assert.equal(await page.locator('#total').textContent(), '2');
+  assert.equal(await page.locator('#total').textContent(), '3');
 
   const dualWorkbook = process.env.PED_DUAL_WORKBOOK;
-  if (dualWorkbook && process.env.PED_DUAL_CSU && process.env.PED_DUAL_SR) {
+  if (dualWorkbook) {
     await page.reload();
     await page.locator('#upload-date').fill('2026-12-23');
     await page.locator('#workbook').setInputFiles(dualWorkbook);
-    await page.locator('#approved-ids').waitFor();
-    for (const [kind, file] of [['CSU', process.env.PED_DUAL_CSU], ['SR', process.env.PED_DUAL_SR]]) {
-      const expected = await readFile(file, 'utf8');
-      const ids = Array.from(expected.matchAll(/<ConsumerNo>([A-Za-z0-9]+)<\/ConsumerNo>/gu), match => match[1]);
+    await page.waitForFunction(() => document.querySelector('#total').textContent === '530' || document.querySelector('#conversion-status.error'));
+    const actual = [];
+    for (const kind of ['CSU', 'SR']) {
       await page.locator('#xml-format').selectOption(kind);
       if (kind === 'SR') await page.locator('#reading-period').fill('2026-11');
-      await page.locator('#approved-ids').fill(ids.join('\n'));
       await page.locator('#regenerate').click();
-      assert.equal(await page.locator('#total').textContent(), String(ids.length), await page.locator('#conversion-status').textContent());
+      assert.equal(await page.locator('#total').textContent(), '530', await page.locator('#conversion-status').textContent());
       const [exported] = await Promise.all([page.waitForEvent('download'), page.locator('#original').click()]);
-      assert.ok(await readFile(await exported.path(), 'utf8') === expected, `${kind} must match the supplied XML byte for byte`);
-      console.log(`Supplied ${kind} sample matched byte for byte (${ids.length} approved IDs).`);
+      const output = await readFile(await exported.path(), 'utf8');
+      actual.push(xmlIds(output));
+      assert.match(output, /COUNT="530"/u);
+      assert.equal(actual.at(-1).length, 530);
+      if (kind === 'SR' && process.env.PED_DUAL_SR) {
+        const expected = await readFile(process.env.PED_DUAL_SR, 'utf8');
+        const readings = text => Array.from(text.matchAll(/<SMART_METER_READING>[\s\S]*?<\/SMART_METER_READING>/gu),
+          match => match[0]);
+        const outputReadings = new Set(readings(output));
+        assert.equal(outputReadings.size, 530);
+        assert.ok(readings(expected).every(reading => outputReadings.has(reading)));
+      }
     }
+    assert.ok(actual[0].every((id, index) => id === actual[1][index]), 'Both formats must use the same consumer rows in order');
+    console.log('The supplied workbook produced 530 eligible rows in both formats, in the same order.');
   }
   assert.ok(requests.every(request => request.startsWith(url + '/')));
   assert.deepEqual(errors, []);

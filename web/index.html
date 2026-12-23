@@ -27,7 +27,7 @@
       <div class="workflow">
         <section class="card" id="convert" aria-labelledby="convert-title">
           <div class="card-heading"><span class="step" aria-hidden="true">1</span><h2 id="convert-title">Convert Excel to XML</h2></div>
-          <p class="description">Choose the original billing workbook, then select CSU or SR.</p>
+          <p class="description">Choose a billing workbook. CSU and SR use the same eligible rows.</p>
           <label class="file-drop" for="workbook">
             <span class="file-title">Choose billing workbook</span>
             <span class="file-caption" id="workbook-name">Excel .xlsx or .xlsm</span>
@@ -45,10 +45,6 @@
             </label>
             <label for="upload-date">Portal upload date<input type="date" id="upload-date"></label>
             <label for="cycle">Billing cycle<input type="text" id="cycle" inputmode="numeric" maxlength="5" placeholder="Auto-detected"></label>
-          </div>
-          <div class="approved" id="approved-field" hidden>
-            <label for="approved-ids">Approved ConsumerNo values for <span id="approved-format">CSU</span></label>
-            <textarea id="approved-ids" rows="3" maxlength="2000000" placeholder="Paste the IDs to include in this export."></textarea>
           </div>
           <div class="actions">
             <button type="button" class="primary" id="regenerate" disabled>Generate XML</button>

@@ -29,18 +29,6 @@ function consumerNumber(cell) {
   return '';
 }
 
-function nonzeroImport(value, location) {
-  if (value == null || (typeof value === 'string' && value.trim() === '')) return false;
-  if (typeof value !== 'string' && typeof value !== 'number') {
-    throw new Error(`Expected a numeric Active Import at ${location}.`);
-  }
-  const number = Number(value);
-  if (!Number.isFinite(number) || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/iu.test(String(value).trim())) {
-    throw new Error(`Expected a numeric Active Import at ${location}.`);
-  }
-  return Math.abs(number) >= 0.5;
-}
-
 export function parseWorkbook(contents) {
   const records = [];
   const sources = new Map();
@@ -59,11 +47,14 @@ export function parseWorkbook(contents) {
     const headers = headersBySheet.get(sheet);
     if (!headers || !cells.some(cell => cell?.value || cell?.unsupported)) continue;
     const location = `row ${row} of the billing sheet`;
-    if (layout === 'reference' && cells[3]?.unsupported) {
+    const importCell = cells[3];
+    if (importCell?.unsupported) {
       throw new Error(`Expected a numeric Active Import at ${location}.`);
     }
     const id = consumerNumber(cells[2]);
-    const keep = layout === 'reference' ? nonzeroImport(cells[3]?.value, location) : Boolean(id);
+    const importReading = importCell?.original ?? '';
+    const keep = String(importReading).trim() !== '' &&
+      roundedReading(importReading, `Active Import at ${location}`) !== '0';
     if (keep && !ID.test(id)) throw new Error(`Expected an alphanumeric consumer ID at ${location}.`);
     if (ID.test(id)) {
       const fields = Object.create(null);
@@ -77,18 +68,15 @@ export function parseWorkbook(contents) {
       sources.get(id).push({ sheet, row, fields });
     }
     if (keep) {
-      const importReading = cells[3]?.unsupported ? '' : cells[3]?.original;
       const exportColumn = layout === 'consumer' ? 4 : headers.indexOf('Active Export(kWh)');
       const exportCell = cells[exportColumn];
       const exportReading = exportCell?.unsupported ? '' : exportCell?.original;
       records.push({ id, smart: '1', importReading, exportReading, row });
-    } else if (layout === 'reference') {
-      filtered += 1;
-    }
+    } else filtered += 1;
   }
   if (!layout) throw new Error('No sheet has the expected Reference Code or Consumer Number billing headers.');
   if (!records.length) throw new Error('The workbook has no eligible consumer records.');
-  return { records, sources, filtered, layout };
+  return { records, sources, filtered };
 }
 
 export function todayInPuducherry(date = new Date()) {
@@ -153,22 +141,6 @@ export function roundedReading(value, label = 'reading') {
     throw new Error(`The ${label} is outside the supported integer range.`);
   }
   return String(number);
-}
-
-export function needsApprovedIds(source, kind) {
-  return kind === 'SR' || source.layout === 'consumer';
-}
-
-export function chooseRecords(source, kind, approved) {
-  if (!needsApprovedIds(source, kind)) return source.records;
-  if (!approved.trim()) {
-    throw new Error(`Paste the approved ConsumerNo values for ${kind} before generating the XML.`);
-  }
-  const selection = reviewIds(approved, source.records);
-  if (selection.unmatched.length) {
-    throw new Error(`${selection.unmatched.length} approved ID(s) are missing from the eligible workbook rows. Check the list before exporting.`);
-  }
-  return selection.positions.map(index => source.records[index]);
 }
 
 function validateRecord(kind, record) {

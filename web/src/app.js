@@ -1,11 +1,11 @@
 import {
-  MAX_FILE_BYTES, chooseRecords, createRemovedReport, encodeXml, needsApprovedIds, parseWorkbook,
+  MAX_FILE_BYTES, createRemovedReport, encodeXml, parseWorkbook,
   portalMetadata, readXml, reconcileXml, reviewIds, suggestCycle, todayInPuducherry,
 } from './billing.js';
 
 const el = id => document.getElementById(id);
 const format = new Intl.NumberFormat('en-IN');
-const state = { source: null, batches: new Map(), approved: new Map(), review: null, busy: false };
+const state = { source: null, batches: new Map(), review: null, busy: false };
 const kind = () => el('xml-format').value;
 const current = () => state.batches.get(kind());
 el('upload-date').value = todayInPuducherry();
@@ -32,9 +32,6 @@ function update() {
     el(id).textContent = count === undefined ? '—' : format.format(count);
   }
   el('period-field').hidden = kind() !== 'SR';
-  el('approved-field').hidden = !state.source || !needsApprovedIds(state.source, kind());
-  el('approved-format').textContent = kind();
-  el('approved-ids').disabled = locked;
   el('regenerate').disabled = locked || !state.source;
   el('original').disabled = state.busy || !batch;
   el('download-current').disabled = state.busy || !batch?.version;
@@ -74,10 +71,9 @@ function startBatch(xml, parsed, sources = new Map()) {
 function generate() {
   const selected = kind();
   const metadata = portalMetadata(el('upload-date').value, el('cycle').value, selected, el('reading-period').value);
-  const records = chooseRecords(state.source, selected, state.approved.get(selected) ?? '');
+  const { records, filtered } = state.source;
   const xml = encodeXml(records, metadata);
   startBatch(xml, readXml(xml), state.source.sources);
-  const filtered = state.source.filtered;
   const summary = `${format.format(records.length)} ${selected} records ready.`;
   status('conversion-status', filtered
     ? `${summary} ${format.format(filtered)} zero-import rows filtered.` : summary);
@@ -117,13 +113,9 @@ function download(bytes, name, mime) {
 }
 
 el('xml-format').addEventListener('change', () => {
-  el('approved-ids').value = state.approved.get(kind()) ?? '';
-  status('conversion-status');
+  status('conversion-status', kind() === 'SR' && state.source && !current()
+    ? 'Set the SR reading month and year and click Generate XML.' : '');
   resetReview();
-});
-
-el('approved-ids').addEventListener('input', () => {
-  state.approved.set(kind(), el('approved-ids').value);
 });
 
 el('workbook').addEventListener('change', event => {
@@ -137,16 +129,14 @@ el('workbook').addEventListener('change', event => {
     }
     state.source = parseWorkbook(await file.arrayBuffer());
     state.batches.clear();
-    state.approved.clear();
-    el('approved-ids').value = '';
     el('reading-period').value = '';
     el('workbook-name').textContent = file.name;
     el('cycle').value = suggestCycle(file.name, state.source.records);
     resetReview();
-    if (needsApprovedIds(state.source, kind())) {
-      status('conversion-status', `Workbook loaded. Paste your approved ${kind()} IDs and click Generate XML.`);
-    } else if (!el('cycle').value) {
+    if (!el('cycle').value) {
       status('conversion-status', 'Workbook loaded. Enter its billing cycle and click Generate XML.');
+    } else if (kind() === 'SR') {
+      status('conversion-status', 'Workbook loaded. Set the SR reading month and year and click Generate XML.');
     } else {
       generate();
     }
@@ -170,7 +160,6 @@ el('xml-file').addEventListener('change', event => {
       return;
     }
     el('xml-format').value = parsed.kind;
-    el('approved-ids').value = state.approved.get(kind()) ?? '';
     status('conversion-status');
     startBatch(text, parsed);
     status('review-status', `Loaded ${format.format(parsed.records.length)} records from the ${parsed.kind} XML.`);
