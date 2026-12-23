@@ -31,8 +31,11 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:browser
+      - name: Test in runner Chrome
+        run: |
+          export PED_CHROMIUM="$(command -v google-chrome || command -v chromium)"
+          test -x "$PED_CHROMIUM"
+          npm run test:browser
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         if: github.event_name != 'pull_request'
         with:
