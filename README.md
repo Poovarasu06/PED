@@ -2,6 +2,8 @@
 
 An offline Windows desktop application for Puducherry Electricity Department staff. It processes billing workbooks into schema-validated smart meter XML, records approved customer exclusions, and keeps original files and each regenerated version available for Save As. Portal submission is a manual staff step.
 
+For the GitHub-hosted **SMARTCONSUMERS** workflow, see the [browser app guide](web/README.md).
+
 ## Run from source on Windows
 
 Use 64-bit Python 3.12. From the checkout in PowerShell:

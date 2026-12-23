@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { chromium } from 'playwright';
+
+import { writeWorkbook } from '../src/xlsx.js';
+
+const files = new Map([
+  ['/index.html', 'text/html'], ['/styles.css', 'text/css'], ['/app.js', 'text/javascript'],
+]);
+const server = createServer(async (request, response) => {
+  const path = request.url === '/' ? '/index.html' : request.url;
+  if (!files.has(path)) return response.writeHead(404).end();
+  response.writeHead(200, { 'content-type': files.get(path) });
+  response.end(await readFile('dist' + path));
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const url = `http://127.0.0.1:${server.address().port}`;
+let browser;
+
+try {
+  browser = await chromium.launch({ executablePath: process.env.PED_CHROMIUM || undefined });
+  const page = await browser.newPage({ viewport: { width: 1330, height: 1000 } });
+  const requests = [];
+  const errors = [];
+  page.on('request', request => requests.push(request.url()));
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(url);
+  const synthetic = writeWorkbook([{ name: 'Synthetic', rows: [
+    ['Date', 'MP Name', 'Reference Code', 'Active Import(kWh)', 'Note'],
+    ['2030-11-30', 'Meter A', '00-1201', '8', '=1+1'],
+    ['2030-11-30', 'Meter B', '00-1202', '10', 'retained'],
+    ['2030-11-30', 'Meter C', '00-1201', '12', 'second reading'],
+    ['2030-11-30', 'Meter D', '00-1203', '0.4', 'filtered'],
+    ['2030-11-30', 'Meter E', '00-1204', '3', 'later attempt'],
+  ] }]);
+  const sampleWorkbook = process.env.PED_SAMPLE_WORKBOOK;
+  const sampleXml = process.env.PED_SAMPLE_XML;
+  if (sampleWorkbook && sampleXml) {
+    await page.locator('#upload-date').fill('2026-12-01');
+    const start = performance.now();
+    await page.locator('#workbook').setInputFiles(sampleWorkbook);
+    await page.waitForFunction(() => document.querySelector('#total').textContent === '582' || document.querySelector('#conversion-status.error'));
+    assert.equal(await page.locator('#total').textContent(), '582', await page.locator('#conversion-status').textContent());
+    const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#original').click()]);
+    const output = await readFile(await file.path(), 'utf8');
+    const expected = await readFile(sampleXml, 'utf8');
+    assert.ok(output === expected, 'The generated XML must match the portal example byte for byte');
+    console.log(`Supplied sample matched byte for byte. ${Math.round(performance.now() - start)} ms including browser test and download.`);
+  }
+  await page.locator('#upload-date').fill('2030-12-01');
+  await page.locator('#workbook').setInputFiles({
+    name: 'synthetic 00-12.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: Buffer.from(synthetic),
+  });
+  await page.waitForFunction(() => document.querySelector('#total').textContent === '4');
+  await page.locator('#ids').fill('001201, 001201\n999999');
+  await page.locator('#review-button').click();
+  assert.equal(await page.locator('#matched-list').textContent(), '001201  (2)');
+  assert.equal(await page.locator('#unmatched-list').textContent(), '999999');
+  assert.equal(await page.locator('#apply').isDisabled(), true);
+  await page.locator('#confirm').check();
+  await page.locator('#apply').click();
+  assert.equal(await page.locator('#remaining').textContent(), '2');
+  await page.locator('#ids').fill('001204');
+  await page.locator('#review-button').click();
+  await page.locator('#confirm').check();
+  await page.locator('#apply').click();
+  assert.equal(await page.locator('#removed').textContent(), '3');
+  const [corrected] = await Promise.all([page.waitForEvent('download'), page.locator('#download-current').click()]);
+  const xml = await readFile(await corrected.path(), 'utf8');
+  assert.ok(xml.includes('COUNT="1"'));
+  assert.ok(xml.includes('<ConsumerNo>001202</ConsumerNo>'));
+  assert.ok(!xml.includes('001201') && !xml.includes('001204'));
+  assert.equal(corrected.suggestedFilename(), 'CSU011230-0012.xml');
+  const [report] = await Promise.all([page.waitForEvent('download'), page.locator('#download-report').click()]);
+  assert.match(report.suggestedFilename(), /-removed\.xlsx$/u);
+  const reportBytes = await readFile(await report.path());
+  const { strFromU8, unzipSync } = await import('fflate');
+  const parts = unzipSync(reportBytes);
+  assert.match(strFromU8(parts['xl/worksheets/sheet1.xml']), /001201/u);
+  assert.match(strFromU8(parts['xl/worksheets/sheet2.xml']), /second reading/u);
+  assert.match(strFromU8(parts['xl/worksheets/sheet2.xml']), /<t xml:space="preserve">=1\+1<\/t>/u);
+  if (process.env.PED_SCREENSHOT) await page.screenshot({ path: process.env.PED_SCREENSHOT, fullPage: true });
+  await page.reload();
+  await page.locator('#xml-file').setInputFiles({
+    name: 'original.xml', mimeType: 'application/xml',
+    buffer: Buffer.from('<SMARTCONSUMERS REFERENCE="CSU011230-0012" UPLOAD_DATE="01122030" COUNT="2"><SMARTCONSUMER><ConsumerNo>0002</ConsumerNo><IsSmart>1</IsSmart></SMARTCONSUMER><SMARTCONSUMER><ConsumerNo>0003</ConsumerNo><IsSmart>1</IsSmart></SMARTCONSUMER></SMARTCONSUMERS>'),
+  });
+  await page.waitForFunction(() => document.querySelector('#total').textContent === '2');
+  await page.locator('#ids').fill('0002');
+  await page.locator('#review-button').click();
+  await page.locator('#confirm').check();
+  await page.locator('#apply').click();
+  assert.equal(await page.locator('#remaining').textContent(), '1');
+  assert.ok(requests.every(request => request.startsWith(url + '/')));
+  assert.deepEqual(errors, []);
+  console.log('Browser workflow passed, including conversion, reviewed exclusions, XML/report downloads and XML import.');
+} finally {
+  await browser?.close();
+  server.close();
+}

@@ -243,3 +243,8 @@ exports/
 
 # Keep the reviewed Windows build specification.
 !/PEDBillCycle.spec
+
+# Browser dependencies and generated test artifacts
+node_modules/
+playwright-report/
+test-results/
